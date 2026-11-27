@@ -43,6 +43,7 @@ namespace Bang
         class Burst { public int src; public Vector3 dir; public float sharp, reach, spawnR, age; }
         readonly List<Burst> _bursts = new();
         readonly Dictionary<int, float> _lastSpawnR = new();          // 源 id（门口 = 0，种子 = 种子 id）→ 上次喷舌头时的半径
+        readonly List<int> _dropBuf = new();                          // 复用临时列表，消除每帧 UpdateBursts GC
         static readonly Vector4[] BufA = new Vector4[MaxBursts], BufB = new Vector4[MaxBursts];
         float _burstMax;
 
@@ -146,8 +147,9 @@ namespace Bang
                 // 源没了 / 缩回到喷出时以内（旗子被打掉）→ 舌头一起收；主体已经长过舌头尖 → 被吞没
                 if (r < 0 || r < b.spawnR - 0.08f || (r >= b.reach && b.age > burstTime)) _bursts.RemoveAt(i);
             }
-            var drop = new List<int>(); foreach (var k in _lastSpawnR.Keys) if (SrcRadius(k, out _) < 0) drop.Add(k);
-            foreach (var k in drop) _lastSpawnR.Remove(k);
+            _dropBuf.Clear();
+            foreach (var k in _lastSpawnR.Keys) if (SrcRadius(k, out _) < 0) _dropBuf.Add(k);
+            for (int i = 0; i < _dropBuf.Count; i++) _lastSpawnR.Remove(_dropBuf[i]);
         }
 
         void CheckSource(int id, Vector3 o, float r, bool isDoor)

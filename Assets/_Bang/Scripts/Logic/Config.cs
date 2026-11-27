@@ -6,7 +6,7 @@ namespace Bang.Logic
         // 手指伸直程度 = |指尖-手腕| / |近节指骨根-手腕|；伸直约 1.9，弯曲约 1.1
         public double extOn = 1.62, extOff = 1.5;
         public double curlOn = 1.38, curlOff = 1.48;
-        public double pinchOn = 0.02, pinchOff = 0.035;
+        public double pinchOn = 0.028, pinchOff = 0.042;
         public double holdSec = 0.08; // 手势状态至少保持多久才切换（防抖）
         public double gunHold = 0.18; // 手型从持枪变成“什么都不是”要保持这么久才收枪：挑腕瞬间手指常会松开、追踪也会晃
         // 手型不用标准：枪口大致朝前时，食指明显比无名指、小指伸得开就算持枪（用户：差不多的手势就行，要结合枪的方向）

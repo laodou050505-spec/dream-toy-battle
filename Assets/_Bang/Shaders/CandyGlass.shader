@@ -31,6 +31,7 @@ Shader "Bang/CandyGlass"
             V vert(A v) { V o; UNITY_SETUP_INSTANCE_ID(v); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.n = TransformObjectToWorldNormal(v.normalOS); o.ws = TransformObjectToWorld(v.positionOS.xyz); o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color; return o; }
             half4 frag(V i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float3 n = normalize(i.n); float3 vd = normalize(GetWorldSpaceViewDir(i.ws));
                 float3 L = normalize(float3(0.4, 0.85, 0.35));
                 half f = pow(1.0 - saturate(dot(n, vd)), 2.2);

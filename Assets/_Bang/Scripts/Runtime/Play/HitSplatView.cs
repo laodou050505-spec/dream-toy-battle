@@ -9,7 +9,7 @@ namespace Bang.Play
     public class HitSplatView : MonoBehaviour
     {
         public static HitSplatView Instance { get; private set; }
-        const float Dist = 0.2f;                  // 贴片离眼睛的距离（用户：再靠近人眼睛；0.8 → 0.45 → 0.2 米，近裁剪面 0.02 米）。贴得近，双眼视差让它像糊在面罩上
+        const float Dist = 0.55f;                 // 舒适视距 0.55m（等比放大保持原视角大小，避免 0.2m 近距引发双目 VAC 眼酸与重影）
         const int MaxSplats = 4;
 
         struct Style { public string tex; public float size, ecc, life, slide; public bool alongDir, upright; }

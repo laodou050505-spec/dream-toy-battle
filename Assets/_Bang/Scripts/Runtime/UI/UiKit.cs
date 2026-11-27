@@ -11,6 +11,8 @@ namespace Bang.Play.UI
     {
         public static UiTheme T;
         static Material _textMat, _textMatEn;
+        static MaterialPropertyBlock _mpb;
+        static MaterialPropertyBlock Mpb => _mpb ??= new MaterialPropertyBlock();
         /// <summary>当前语言用的字体：英文 Lilita One，中文站酷庆科黄油体（都是 OFL 卡通粗体）。</summary>
         public static TMP_FontAsset Font => Bang.Logic.Loc.En && T.fontEn ? T.fontEn : T.font;
         static readonly int IdA = Shader.PropertyToID("_ColorA"), IdB = Shader.PropertyToID("_ColorB"), IdBorderC = Shader.PropertyToID("_BorderColor"),
@@ -39,7 +41,7 @@ namespace Bang.Play.UI
         {
             var r = QuadR(parent, "Panel", front ? T.panelFrontMat : T.panelMat);
             r.transform.localScale = new Vector3(size.x + pad * 2, size.y + pad * 2, 1);
-            var b = new MaterialPropertyBlock();
+            var b = Mpb; b.Clear();
             b.SetColor(IdA, top); b.SetColor(IdB, bottom); b.SetColor(IdBorderC, borderCol ?? Color.white);
             b.SetFloat(IdBorder, border); b.SetFloat(IdRadius, radius); b.SetVector(IdSize, size); b.SetFloat(IdPad, pad);
             b.SetFloat(IdShadow, shadow); b.SetFloat(IdGlow, glow); b.SetFloat(IdGloss, gloss); b.SetFloat(IdAlpha, 1);
@@ -49,18 +51,18 @@ namespace Bang.Play.UI
 
         public static void SetPanelColors(MeshRenderer r, Color top, Color bottom)
         {
-            var b = new MaterialPropertyBlock(); r.GetPropertyBlock(b); b.SetColor(IdA, top); b.SetColor(IdB, bottom); r.SetPropertyBlock(b);
+            var b = Mpb; b.Clear(); r.GetPropertyBlock(b); b.SetColor(IdA, top); b.SetColor(IdB, bottom); r.SetPropertyBlock(b);
         }
 
         public static void SetPanelSize(MeshRenderer r, Vector2 size, float pad)
         {
-            var b = new MaterialPropertyBlock(); r.GetPropertyBlock(b); b.SetVector(IdSize, size); r.SetPropertyBlock(b);
+            var b = Mpb; b.Clear(); r.GetPropertyBlock(b); b.SetVector(IdSize, size); r.SetPropertyBlock(b);
             r.transform.localScale = new Vector3(size.x + pad * 2, size.y + pad * 2, 1);
         }
 
         public static void SetAlpha(Renderer r, float a)
         {
-            var b = new MaterialPropertyBlock(); r.GetPropertyBlock(b);
+            var b = Mpb; b.Clear(); r.GetPropertyBlock(b);
             if (r.sharedMaterial && r.sharedMaterial.HasProperty(IdAlpha) && r.sharedMaterial.shader.name.StartsWith("Bang/UI") && r.sharedMaterial.shader.name != "Bang/UIImage") b.SetFloat(IdAlpha, a);
             else { var c = b.GetColor(IdColor); if (c == default) c = Color.white; c.a = a; b.SetColor(IdColor, c); }
             r.SetPropertyBlock(b);
@@ -72,11 +74,11 @@ namespace Bang.Play.UI
             var r = QuadR(parent, tex ? tex.name : "Image", mat ? mat : T.imageMat);
             float aspect = tex ? tex.width / (float)tex.height : 1f;
             r.transform.localScale = new Vector3(h * aspect, h, 1);
-            var b = new MaterialPropertyBlock(); if (tex) b.SetTexture(IdBase, tex); b.SetColor(IdColor, tint ?? Color.white); r.SetPropertyBlock(b);
+            var b = Mpb; b.Clear(); if (tex) b.SetTexture(IdBase, tex); b.SetColor(IdColor, tint ?? Color.white); r.SetPropertyBlock(b);
             return r;
         }
 
-        public static void SetTint(Renderer r, Color c) { var b = new MaterialPropertyBlock(); r.GetPropertyBlock(b); b.SetColor(IdColor, c); r.SetPropertyBlock(b); }
+        public static void SetTint(Renderer r, Color c) { var b = Mpb; b.Clear(); r.GetPropertyBlock(b); b.SetColor(IdColor, c); r.SetPropertyBlock(b); }
 
         /// <summary>文字。size = 字高（米，约）。</summary>
         public static TextMeshPro Text(Transform parent, string s, float size, Color col, float width = 1f, TextAlignmentOptions align = TextAlignmentOptions.Center, float outline = 0.18f)

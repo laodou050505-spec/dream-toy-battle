@@ -124,6 +124,7 @@ Shader "Bang/ToyLit"
             half4 frag(Varyings i, half facing : VFACE) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 if (any(_ClipPlane.xyz)) clip(dot(i.positionWS, _ClipPlane.xyz) + _ClipPlane.w);
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor * i.color;
                 half3 gn = abs(i.grainN);

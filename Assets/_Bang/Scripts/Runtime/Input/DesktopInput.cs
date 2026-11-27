@@ -25,12 +25,37 @@ namespace Bang.Play.Input
         float _apFire, _apHold = -1f, _apScan; Transform _apTarget;
         readonly Dictionary<string, string> _state = new() { ["left"] = "idle", ["right"] = "gun" };
         readonly Dictionary<string, List<HandEvent>> _events = new() { ["left"] = new(), ["right"] = new() };
+        readonly List<HandEvent> _outEventsL = new(), _outEventsR = new();
+        readonly Head _head = new();
+        readonly GazeRay _gazeRay = new();
+        readonly HandOut _handL = new() { side = "left", tracked = true, straight = true, reach = 0.6 };
+        readonly HandOut _handR = new() { side = "right", tracked = true, straight = true, reach = 0.6 };
+        readonly Hands _hands = new();
+        readonly FrameInput _frame = new();
         Ray _gaze;
+
+        void Awake()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android 真机强制禁用桌面键鼠输入，避免任何竞态下锁死头显相机视角
+            enabled = false;
+#endif
+        }
+
+        void OnEnable()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            enabled = false;
+#endif
+        }
 
         void Start()
         {
             if (!cam) cam = Camera.main;
             if (cam) { var e = cam.transform.eulerAngles; _yaw = e.y; _pitch = e.x > 180 ? e.x - 360 : e.x; }
+            _handL.events = _outEventsL; _handR.events = _outEventsR;
+            _hands.left = _handL; _hands.right = _handR;
+            _frame.head = _head; _frame.gaze = _gazeRay; _frame.hands = _hands;
         }
 
         public override Ray GazeWorld => _gaze;
@@ -96,24 +121,25 @@ namespace Bang.Play.Input
 
             var fwd = ct.forward;
             var palm = ct.TransformPoint(new Vector3(-0.16f, -0.08f, 0.5f));   // 桌面版的盾举在左前方（头显里由真实的手决定）
-            HandOut Make(string side)
+            void FillHand(HandOut o, List<HandEvent> dst, string side)
             {
-                var o = new HandOut
-                {
-                    side = side, tracked = true, state = _state[side], gunPose = _state[side] == "gun", straight = true, reach = 0.6,
-                    origin = LogicSpace.ToLogic(Muzzle(side)), dir = LogicSpace.ToLogic(AimDir(side)),
-                    palm = LogicSpace.ToLogic(palm), palmN = LogicSpace.ToLogic(fwd),
-                    events = new List<HandEvent>(_events[side]),
-                };
-                _events[side].Clear();
-                return o;
+                var st = _state[side];
+                o.side = side; o.tracked = true; o.state = st; o.gunPose = st == "gun"; o.straight = true; o.reach = 0.6;
+                o.origin = LogicSpace.ToLogic(Muzzle(side)); o.dir = LogicSpace.ToLogic(AimDir(side));
+                o.palm = LogicSpace.ToLogic(palm); o.palmN = LogicSpace.ToLogic(fwd);
+                var src = _events[side];
+                dst.Clear();
+                for (int i = 0; i < src.Count; i++) dst.Add(src[i]);
+                src.Clear();
+                o.events = dst;
             }
-            return new FrameInput
-            {
-                head = new Head { pos = LogicSpace.ToLogic(ct.position), fwd = LogicSpace.ToLogic(fwd) },
-                gaze = new GazeRay { origin = LogicSpace.ToLogic(_gaze.origin), dir = LogicSpace.ToLogic(_gaze.direction) },
-                hands = new Hands { right = Make("right"), left = Make("left") },
-            };
+            FillHand(_handR, _outEventsR, "right");
+            FillHand(_handL, _outEventsL, "left");
+            _head.pos = LogicSpace.ToLogic(ct.position); _head.fwd = LogicSpace.ToLogic(fwd);
+            _gazeRay.origin = LogicSpace.ToLogic(_gaze.origin); _gazeRay.dir = LogicSpace.ToLogic(_gaze.direction);
+            _hands.right = _handR; _hands.left = _handL;
+            _frame.head = _head; _frame.gaze = _gazeRay; _frame.hands = _hands;
+            return _frame;
         }
 
         void AutoPilot(float dt, ref bool reload, ref bool fire)

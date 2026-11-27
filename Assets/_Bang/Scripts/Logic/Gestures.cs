@@ -158,22 +158,31 @@ namespace Bang.Logic
             return rise;
         }
 
-        public HandOut Update(double dt, Joints j, Head head, double armLen = -1)
+        private readonly Dictionary<string, double> _ratiosBuf = new Dictionary<string, double>(4);
+        private readonly List<HandEvent> _eventsBuf = new List<HandEvent>(4);
+        private readonly HandOut _outBuf = new HandOut();
+
+        public HandOut Update(double dt, Joints j, Head head, double armLen = -1, bool systemPinching = false)
         {
             if (armLen < 0) armLen = cfg.arm.defaultLen;
             time += dt;
-            var events = new List<HandEvent>();
+            _eventsBuf.Clear();
+            var events = _eventsBuf;
             if (j == null) {
                 lostT += dt;
                 if (lastOut != null && lastOut.tracked && lostT < cfg.hand.lostGrace) { lastOut.events = events; return lastOut; }   // 短暂丢帧：维持原状，不收枪、不清历史
                 if (state != "idle") events.Add(new StateEvent { side=this.side, from=state, to="idle" });
                 Reset();
-                lastOut = new HandOut { side=this.side, tracked=false, state="idle", events=events };
+                _outBuf.side = this.side; _outBuf.tracked = false; _outBuf.state = "idle"; _outBuf.raw = "idle";
+                _outBuf.gunPose = false; _outBuf.straight = false; _outBuf.reach = 0;
+                _outBuf.pinching = false; _outBuf.ratios = null; _outBuf.events = events;
+                lastOut = _outBuf;
                 return lastOut;
             }
+            // 短暂丢帧（< lostGrace）恢复时保留挑腕历史以衔接快速上挑；长时失追已在 Reset() 中清空 hist
             lostT = 0;
             var H = cfg.hand;
-            var ratios = new Dictionary<string, double>();
+            var ratios = _ratiosBuf;
             foreach (var f in FINGERS) {
                 double r = GestureUtils.ExtRatio(j, f);
                 ratios[f] = r;
@@ -266,18 +275,19 @@ namespace Bang.Logic
                 }
             }
 
-            // 捏合（只在非握拳时识别，避免握拳时拇指碰到食指误触）
+            // 捏合（只在非握拳时识别，融合几何距离与系统捏合状态，避免握拳误触与新手漏检）
             double pd = V.dist(j.thumbTip, j.indexTip);
-            if (!pinching && pd < H.pinchOn && raw != "fist" && state != "fist") {
+            bool wantPinch = pd < H.pinchOn || (systemPinching && pd < H.pinchOff * 1.15);
+            if (!pinching && wantPinch && raw != "fist" && state != "fist") {
                 pinching = true;
                 events.Add(new PinchStartEvent { side=this.side });
-            } else if (pinching && pd > H.pinchOff) pinching = false;
+            } else if (pinching && pd > H.pinchOff && !systemPinching) pinching = false;
 
-            lastOut = new HandOut {
-                side=this.side, tracked=true, state=state, raw=raw, gunPose=gunPose,
-                straight=straight, reach=reach, origin=origin, dir=dir, palm=palm, palmN=palmN,
-                pinching=pinching, ratios=ratios, events=events,
-            };
+            _outBuf.side = this.side; _outBuf.tracked = true; _outBuf.state = state; _outBuf.raw = raw;
+            _outBuf.gunPose = gunPose; _outBuf.straight = straight; _outBuf.reach = reach;
+            _outBuf.origin = origin; _outBuf.dir = dir; _outBuf.palm = palm; _outBuf.palmN = palmN;
+            _outBuf.pinching = pinching; _outBuf.ratios = ratios; _outBuf.events = events;
+            lastOut = _outBuf;
             return lastOut;
         }
     }

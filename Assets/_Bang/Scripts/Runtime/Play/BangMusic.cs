@@ -76,16 +76,19 @@ namespace Bang.Play
                 Loop(d);
                 float v = d.level * d.level * d.t.volume * volume * _duck * (1 - 0.45f * _muffle);
                 bool battle = kv.Key == "low" || kv.Key == "high" || kv.Key == "big";
-                foreach (var s in new[] { d.a, d.b })
-                {
-                    if (!s.isPlaying) continue;
-                    // 每个音源自己的循环交叉淡化
-                    float edge = Mathf.Min(Mathf.Clamp01((s.time - d.t.loopStart) / 0.25f), Mathf.Clamp01((d.t.loopEnd - s.time) / 0.25f));
-                    s.volume = v * edge;
-                    s.pitch = battle ? _pitch : 1f;
-                    if (s.time >= d.t.loopEnd) s.Stop();
-                }
+                TickSource(d, d.a, v, battle);
+                TickSource(d, d.b, v, battle);
             }
+        }
+
+        void TickSource(Deck d, AudioSource s, float v, bool battle)
+        {
+            if (!s.isPlaying) return;
+            // 每个音源自己的循环交叉淡化（零数组分配）
+            float edge = Mathf.Min(Mathf.Clamp01((s.time - d.t.loopStart) / 0.25f), Mathf.Clamp01((d.t.loopEnd - s.time) / 0.25f));
+            s.volume = v * edge;
+            s.pitch = battle ? _pitch : 1f;
+            if (s.time >= d.t.loopEnd) s.Stop();
         }
 
         static void Loop(Deck d)

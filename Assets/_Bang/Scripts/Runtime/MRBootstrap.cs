@@ -35,36 +35,76 @@ namespace Bang
             Aligned?.Invoke();
         }
         public bool passthrough = true;
-        float _retry;
-        bool _floorSet;
+        float _retry, _elapsed;
+        bool _floorSet, _passthroughApplied, _rateLocked;
+        readonly List<XRInputSubsystem> _subs = new();
+        readonly HashSet<XRInputSubsystem> _boundSubs = new();
 
-        void Start() => Apply();
+        void Start() => Apply(false);
 
-        void OnApplicationPause(bool paused) { if (!paused) Apply(); }
+        void OnApplicationPause(bool paused) { if (!paused) Apply(true); }
+        void OnApplicationFocus(bool focus) { if (focus) Apply(true); }
 
-        void Apply()
+        void OnDestroy()
+        {
+            foreach (var s in _boundSubs)
+                if (s != null) s.trackingOriginUpdated -= OnTrackingOriginUpdated;
+            _boundSubs.Clear();
+        }
+
+        void OnTrackingOriginUpdated(XRInputSubsystem sub)
+        {
+            // 系统回中或追踪原点变更时重新对齐游玩区
+            if (XRSettings.isDeviceActive && cam) AlignPlayArea();
+        }
+
+        void Apply(bool forceCycle)
         {
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
+            if (!_rateLocked)
+            {
+                // 锁定 72Hz 满帧，防止 90Hz 波动触发半帧 45fps 卡顿
+                ByteDance.PICO.XR.PXR_Plugin.System.UPxr_SetSystemDisplayFrequency(72f);
+                _rateLocked = true;
+            }
             if (passthrough)
             {
+                // 后台恢复时先关后开并直调底层接口，避免 PICO 透视黑屏
+                if (forceCycle) ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = false;
                 ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = true;
+                ByteDance.PICO.XR.PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
                 if (cam) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0, 0, 0, 0); }
+                _passthroughApplied = true;
             }
         }
 
         void Update()
         {
-            // 头显追踪起来后（头不在原点了）自动对齐一次
-            if (!_aligned && XRSettings.isDeviceActive && cam && cam.transform.localPosition.sqrMagnitude > 0.01f) AlignPlayArea();
-            if (_floorSet || !XRSettings.isDeviceActive) return;
-            _retry -= Time.unscaledDeltaTime;
-            if (_retry > 0) return;
-            _retry = 1f;
-            var subs = new List<XRInputSubsystem>();
-            SubsystemManager.GetSubsystems(subs);
-            foreach (var s in subs)
-                if ((s.GetSupportedTrackingOriginModes() & TrackingOriginModeFlags.Floor) != 0)
-                    _floorSet |= s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
+            if (!XRSettings.isDeviceActive) return;
+            _elapsed += Time.unscaledDeltaTime;
+            if (!_passthroughApplied) Apply(false);
+
+            if (!_floorSet)
+            {
+                _retry -= Time.unscaledDeltaTime;
+                if (_retry <= 0)
+                {
+                    _retry = 0.5f;
+                    _subs.Clear();
+                    SubsystemManager.GetSubsystems(_subs);
+                    for (int i = 0; i < _subs.Count; i++)
+                    {
+                        var s = _subs[i];
+                        if (_boundSubs.Add(s)) s.trackingOriginUpdated += OnTrackingOriginUpdated;
+                        if ((s.GetSupportedTrackingOriginModes() & TrackingOriginModeFlags.Floor) != 0)
+                            _floorSet |= s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
+                    }
+                }
+            }
+
+            // 等待地面原点生效（或超时 2 秒兜底）且头显已获取有效姿态后再对齐
+            if (!_aligned && (_floorSet || _elapsed > 2f) && cam && cam.transform.localPosition.sqrMagnitude > 0.01f)
+                AlignPlayArea();
         }
     }
 }

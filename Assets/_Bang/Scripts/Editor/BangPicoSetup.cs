@@ -23,13 +23,16 @@ namespace Bang.EditorTools
                 c.handTrackingSupportType = HandTrackingSupport.ControllersAndHands;
                 c.meshLod = PxrMeshLod.Low;
                 c.lightEstimationTextureResolution = PxrEnvironmentTextureResolution.Size8x8;
-                c.openMRC = true;
+                c.openMRC = false;
                 AssetDatabase.CreateAsset(c, Path);
             }
             c.portalInited = true;          // 不再每次编译都弹 Portal
             c.handTracking = true;
+            c.highFrequencyHand = true;     // 开启高频手部追踪，提升挑腕开火与捏合响应速度
             c.eyeTracking = true;
             c.videoSeeThrough = true;
+            c.openMRC = false;              // 关闭 MRC 双渲染，显著降低移动 GPU 负载
+            c.foveationLevel = FoveationLevel.High;
             c.spatialMesh = true;           // 真实房间的空间网格（玩具化爬上墙和家具、蜡笔痕留在真实表面）
             c.meshLod = PxrMeshLod.Low;
             EditorUtility.SetDirty(c);

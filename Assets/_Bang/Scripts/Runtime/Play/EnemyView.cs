@@ -26,8 +26,10 @@ namespace Bang.Play
         public bool visible = true; bool _hpShown, _announced;
         bool _packGone;
         MaterialPropertyBlock _mpb;
+        static Camera _cachedCam;
+        static Camera MainCam => _cachedCam ? _cachedCam : (_cachedCam = Camera.main);
         float _age; Vector3 _scaleBase = Vector3.one;
-        static readonly int IdFlash = Shader.PropertyToID("_Flash"), IdBaseColor = Shader.PropertyToID("_BaseColor");
+        static readonly int IdFlash = Shader.PropertyToID("_Flash"), IdBaseColor = Shader.PropertyToID("_BaseColor"), IdColor = Shader.PropertyToID("_Color");
         bool _frozen;
         public static Texture2D FrostIcon; public static Material IconMat;   // 冰冻时头顶的雪花徽章
         public static Material OutlineMat;                                    // 深莓紫描边（Bang/ToyOutline）
@@ -265,8 +267,10 @@ namespace Bang.Play
                 {
                     _halo.position = new Vector3(transform.position.x, transform.position.y + 0.012f, transform.position.z);
                     _halo.rotation = Quaternion.Euler(90f, _age * 12f, 0f);
-                    var mp = new MaterialPropertyBlock(); _haloR.GetPropertyBlock(mp);
-                    mp.SetColor("_Color", new Color(1f, 0.78f, 0.28f, 0.45f + 0.2f * Mathf.Sin(_age * 2.2f))); _haloR.SetPropertyBlock(mp);
+                    _mpb ??= new MaterialPropertyBlock();
+                    _haloR.GetPropertyBlock(_mpb);
+                    _mpb.SetColor(IdColor, new Color(1f, 0.78f, 0.28f, 0.45f + 0.2f * Mathf.Sin(_age * 2.2f)));
+                    _haloR.SetPropertyBlock(_mpb);
                 }
             }
         }
@@ -481,7 +485,8 @@ namespace Bang.Play
             transform.position = pos + Vector3.up * GroundLift(pos, dt);
             float targetYaw = LogicSpace.YawDeg(e.yaw);
             bool facePlayer = _sway || e.k.ai == "balloon";                    // 用户：气球敌人要尽量看向玩家（飘着走、飞走时脸也朝着玩家，不拿后脑勺对人）
-            if (facePlayer && Camera.main) { var d = Camera.main.transform.position - pos; d.y = 0; if (d.sqrMagnitude > 1e-4f) targetYaw = Quaternion.LookRotation(d).eulerAngles.y; }   // 靶子 / 气球始终正对玩家
+            var mainCam = facePlayer ? MainCam : null;
+            if (mainCam) { var d = mainCam.transform.position - pos; d.y = 0; if (d.sqrMagnitude > 1e-4f) targetYaw = Quaternion.LookRotation(d).eulerAngles.y; }   // 靶子 / 气球始终正对玩家
             _yaw = Mathf.LerpAngle(_yaw, targetYaw, 1f - Mathf.Exp(-dt * (_rig && _rig.style == MoveStyle.Scurry ? 14f : 8f)));
             transform.rotation = Quaternion.Euler(0, _yaw, 0);
             UpdatePortalMat();
@@ -550,7 +555,7 @@ namespace Bang.Play
                 float x = _frostShow - 1f, pop = 1f + 2.70158f * x * x * x + 1.70158f * x * x;
                 bool blink = fr && e.frozenT < 1.0 && Mathf.Repeat(Time.time * 2f, 1f) < 0.4f;   // 快解冻：2Hz 慢闪（原 6Hz）
                 _frost.position = top + Vector3.up * Mathf.Sin(_age * 3f) * 0.01f;
-                var cam = Camera.main;
+                var cam = MainCam;
                 if (cam) _frost.rotation = Quaternion.LookRotation(_frost.position - cam.transform.position, cam.transform.up) * Quaternion.Euler(0, 0, _age * 40f);
                 _frost.localScale = Vector3.one * 0.075f * Mathf.Max(0, pop) * (blink ? 0.85f : 1f);
             }

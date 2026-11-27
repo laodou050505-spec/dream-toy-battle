@@ -15,6 +15,9 @@
 *.apk
 *.aab
 
+# 本地 PICO SDK 副本（不入库）
+/PICO-SDK/
+
 # 美术原始素材（体积大，工程里已有导入后的版本）
 /ArtSource/
 
@@ -40,3 +43,6 @@ crashlytics-build.properties
 # 签名文件（不入库）
 *.keystore
 *.jks
+
+# Unity 6 生成的解决方案文件
+*.slnx

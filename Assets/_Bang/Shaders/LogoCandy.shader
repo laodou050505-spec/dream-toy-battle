@@ -52,6 +52,7 @@ Shader "Bang/LogoCandy"
             }
             half4 frag(V i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 float3 n = normalize(i.n); float3 vd = normalize(GetWorldSpaceViewDir(i.ws));
                 Light L = GetMainLight();

@@ -33,11 +33,32 @@ namespace Bang.Play.UI
         //（用户：主菜单要能用手指捏合选择；玩家还不知道手枪交互时不要只有手枪）。量手臂时手要伸直，不变枪
         public bool GunsInMenu => MenuOpen && _state != "calibrate" && (KnowsGun || (_practice && _practice.Active));   // 校准页没有按钮，手保持原样好量臂长
         float _pauseGazeT;
-        public bool KnowsGun => driver.Game.profile.cleared > 0 || PlayerPrefs.GetInt(KnowsGunKey, 0) == 1;
+        static int _knowsGunPref = -1;
+        public bool KnowsGun
+        {
+            get
+            {
+                if (driver != null && driver.Game != null && driver.Game.profile.cleared > 0) return true;
+                if (_knowsGunPref < 0) _knowsGunPref = PlayerPrefs.GetInt(KnowsGunKey, 0);
+                return _knowsGunPref == 1;
+            }
+        }
         public const string KnowsGunKey = "bang.knowsGun";
-        public static void MarkKnowsGun() { if (PlayerPrefs.GetInt(KnowsGunKey, 0) == 1) return; PlayerPrefs.SetInt(KnowsGunKey, 1); PlayerPrefs.Save(); }
+        public static void MarkKnowsGun() { _knowsGunPref = 1; if (PlayerPrefs.GetInt(KnowsGunKey, 0) == 1) return; PlayerPrefs.SetInt(KnowsGunKey, 1); PlayerPrefs.Save(); }
         UiButton _pauseBtn; int _hudWave = -1, _waveTotal; float _flagShown; Vector3 _pipScale = Vector3.one * 0.085f;
         public bool MenuOpen => _state != "hud" && _state != "";
+
+        // 零 GC 复用缓存 + 菜单眼动光标点 + 手柄切态提示
+        static readonly string[] HandSides = { "left", "right" };
+        static readonly string[] GunOrder = { "pistol", "burst", "cannon", "bubble" };
+        string _shopSide = "right";
+        string _lastMeterText, _lastBossMoveText;
+        float _lastMeterW = -1f;
+        readonly List<Color> _lastPipColors = new();
+        readonly List<Renderer> _bannerRends = new();
+        Transform _gazeDot, _ctrlTip;
+        TextMeshPro _ctrlTipText;
+        bool _ctrlTipShown;
 
         // HUD 元素
         readonly List<MeshRenderer> _bossTicks = new(); bool _bossBarOn;
@@ -78,6 +99,17 @@ namespace Bang.Play.UI
             _eyeAnchor.transform.SetParent(transform, false); _eyeAnchor.head = head;
             _eyeAnchor.distance = 1.6f; _eyeAnchor.heightOffset = 0.2f; _eyeAnchor.angle = 22f; _eyeAnchor.speed = 1.6f;   // 视线稍上方，不挡准星和小怪；转头超过 22° 才慢慢跟过去
             BuildHud();
+            // 轻量菜单眼动光标点（仅 XR 菜单下命中按钮时显隐，避免盲选小按钮）
+            _gazeDot = UiKit.Node(transform, "MenuGazeDot", Vector3.zero);
+            var dotR = UiKit.Panel(_gazeDot, new Vector2(0.018f, 0.018f), Color.white, Color.white, 0.009f, 0.0025f, UiKit.ToonInk, 0f, 0.004f, 0.25f, 0f, true);
+            dotR.sortingOrder = 20;
+            _gazeDot.gameObject.SetActive(false);
+            // 手柄切态提示条（检测到 PICO 处于手柄模式时温和提示放下手柄改用手势）
+            _ctrlTip = UiKit.Node(_eyeAnchor.transform, "ControllerModeTip", new Vector3(0, -0.34f, -0.02f));
+            UiKit.Board(_ctrlTip, new Vector2(0.76f, 0.11f));
+            _ctrlTipText = UiKit.Text(_ctrlTip, "", 0.03f, UiKit.BoardInk, 0.7f, TextAlignmentOptions.Center, 0);
+            _ctrlTipText.transform.localPosition = new Vector3(0, -0.003f, -0.004f);
+            _ctrlTip.gameObject.SetActive(false);
         }
 
         void OnDestroy() => MRBootstrap.Aligned -= OnAligned;
@@ -199,6 +231,15 @@ namespace Bang.Play.UI
                 if (fresh) { fx.Init(driver.mousePrefab); LocalizeStage(st.transform); _practice = st.AddComponent<CoverPractice>(); _practice.Init(driver, theme, fx); }
                 if (fresh) BuildCredit(st.transform);
                 if (_practice) _practice.ShowSign(true);
+                // 已过首章或已解锁新枪时，在主菜单提供直达「枪架 / 改装台」按钮，随时切换武器与升级
+                bool hasArmory = g.profile.cleared > 0
+                    || (g.profile.unlocked.TryGetValue("burst", out var ub) && ub)
+                    || (g.profile.unlocked.TryGetValue("cannon", out var uc) && uc)
+                    || (g.profile.unlocked.TryGetValue("bubble", out var ubl) && ubl);
+                if (hasArmory)
+                {
+                    AddBtn(s, Loc.T("枪架 · 改装台", "Armory · Shop"), new Vector3(0, -0.5f, -0.26f), new Vector2(0.38f, 0.085f), UiKit.BtnStyle.Secondary, () => ShowShop(ShowTitle), 0.034f);
+                }
             }
             else AddBtn(s, Loc.T("开始游戏", "Start"), new Vector3(0, -0.1f, -0.02f), new Vector2(0.5f, 0.115f), UiKit.BtnStyle.Primary, start, 0.046f);
             Hint(s, new Vector3(0, -0.62f, -0.2f));
@@ -302,6 +343,7 @@ namespace Bang.Play.UI
             if (_stageGo) { Destroy(_stageGo); _stageGo = null; _stageBtns.Clear(); }
             if (_hud) Destroy(_hud.gameObject);
             if (_lessonCard) Destroy(_lessonCard.gameObject);
+            _lastMeterText = null; _lastBossMoveText = null; _lastMeterW = -1f; _ctrlTipShown = false;
             BuildHud();
             ShowTitle();
             if (backToSettings) ShowSettings();
@@ -501,31 +543,73 @@ namespace Bang.Play.UI
         {
             _shopBack = back;
             var g = driver.Game; var pf = g.profile;
-            var s = NewScreen("shop", 1.7f, -0.08f);
-            UiKit.Board(s, new Vector2(0.98f, 0.78f));
-            var t = UiKit.Text(s, Loc.T("改装台", "Workshop"), 0.065f, UiKit.BoardInk, 0.6f); t.transform.localPosition = new Vector3(0, 0.31f, -0.003f); t.outlineWidth = 0;
-            var coins = UiKit.Text(s, Loc.T($"金币 {pf.coins}", $"Coins {pf.coins}"), 0.04f, new Color(0.75f, 0.5f, 0.1f), 0.5f); coins.transform.localPosition = new Vector3(0, 0.245f, -0.003f); coins.outlineWidth = 0;
+            bool hasDual = pf.unlocked.TryGetValue("dual", out var du) && du;
+            if (!hasDual) _shopSide = "right";
+            var s = NewScreen("shop", 1.72f, -0.06f);
+            UiKit.Board(s, new Vector2(1.06f, 0.96f));
+            var t = UiKit.Text(s, Loc.T("枪架 · 改装台", "Armory & Workshop"), 0.058f, UiKit.BoardInk, 0.72f); t.transform.localPosition = new Vector3(0, 0.415f, -0.003f); t.outlineWidth = 0;
+            var coins = UiKit.Text(s, Loc.T($"金币 {pf.coins}", $"Coins {pf.coins}"), 0.036f, new Color(0.75f, 0.5f, 0.1f), 0.5f); coins.transform.localPosition = new Vector3(0, 0.355f, -0.003f); coins.outlineWidth = 0;
+
+            // ───────── 枪架区：4 把已解锁武器自由切换（对齐新手教学与改装台） ─────────
+            var armLab = UiKit.Text(s, hasDual
+                ? Loc.T(_shopSide == "right" ? "选择右手武器" : "选择左手武器", _shopSide == "right" ? "Right Hand Gun" : "Left Hand Gun")
+                : Loc.T("玩具枪架", "Toy Armory"), 0.032f, UiKit.BoardInk, 0.45f, TextAlignmentOptions.Left);
+            armLab.transform.localPosition = new Vector3(-0.27f, 0.295f, -0.003f); armLab.outlineWidth = 0;
+            if (hasDual)
+            {
+                AddButton(s, _shopSide == "right" ? Loc.T("切换到左手", "Edit Left Hand") : Loc.T("切换到右手", "Edit Right Hand"),
+                    new Vector3(0.32f, 0.295f, -0.01f), new Vector2(0.28f, 0.058f), UiTheme.Lav, UiTheme.LavB, null, () =>
+                    {
+                        _shopSide = _shopSide == "right" ? "left" : "right";
+                        BangAudio.Ui("ui_hover");
+                        ShowShop(_shopBack);
+                    }, 0.026f);
+            }
+            string curGun = _shopSide == "right" ? pf.loadout.right : pf.loadout.left;
+            for (int gi = 0; gi < GunOrder.Length; gi++)
+            {
+                string gid = GunOrder[gi];
+                var gdef = Bang.Logic.GUNS.Get(gid);
+                bool unlocked = pf.unlocked.TryGetValue(gid, out var gu) && gu;
+                bool equipped = unlocked && curGun == gid;
+                float gx = -0.36f + gi * 0.24f;
+                string gName = Loc.T(gdef.name, gdef.en);
+                string gSub = equipped ? Loc.T("★ 已装备", "★ Equipped") : unlocked ? Loc.T("点击装备", "Equip") : Loc.T("未解锁", "Locked");
+                var gb = AddBtn(s, $"{gName}\n{gSub}", new Vector3(gx, 0.205f, -0.01f), new Vector2(0.22f, 0.095f),
+                    equipped ? UiKit.BtnStyle.Primary : unlocked ? UiKit.BtnStyle.Secondary : UiKit.BtnStyle.Ghost, () =>
+                    {
+                        if (driver.EquipGun(_shopSide, gid))
+                        {
+                            BangAudio.Ui("ui_confirm");
+                            PlayFx.Instance?.Glitter(_screen.position, new Color(1f, 0.85f, 0.35f), 12, 0.5f);
+                            ShowShop(_shopBack);
+                        }
+                    }, 0.026f);
+                gb.interactable = unlocked && !equipped;
+            }
+
+            // ───────── 强化改装区 ─────────
             for (int i = 0; i < Upgrades.Length; i++)
             {
                 var u = Upgrades[i]; var def = Bang.Logic.UPGRADES.Get(u.key);
                 int lv = pf.upgrades.ContainsKey(u.key) ? pf.upgrades[u.key] : 0, max = def.costs.Length;
-                float y = 0.15f - i * 0.085f;
-                var name = UiKit.Text(s, Loc.T(u.zh, u.en), 0.038f, UiKit.BoardInk, 0.24f, TextAlignmentOptions.Left); name.transform.localPosition = new Vector3(-0.27f, y, -0.003f); name.outlineWidth = 0;
-                var pp = UiKit.Text(s, Loc.T($"{lv}/{max} 级", $"Lv {lv}/{max}"), 0.03f, new Color(0.85f, 0.42f, 0.52f), 0.12f); pp.transform.localPosition = new Vector3(-0.06f, y, -0.003f); pp.outlineWidth = 0;
+                float y = 0.09f - i * 0.088f;
+                var name = UiKit.Text(s, Loc.T(u.zh, u.en), 0.036f, UiKit.BoardInk, 0.24f, TextAlignmentOptions.Left); name.transform.localPosition = new Vector3(-0.31f, y, -0.003f); name.outlineWidth = 0;
+                var pp = UiKit.Text(s, Loc.T($"{lv}/{max} 级", $"Lv {lv}/{max}"), 0.03f, new Color(0.85f, 0.42f, 0.52f), 0.12f); pp.transform.localPosition = new Vector3(-0.08f, y, -0.003f); pp.outlineWidth = 0;
                 string eff = lv < max ? Loc.T("下一级 " + u.effZh[lv], "Next " + u.effEn[lv]) : Loc.T("已满级", "Maxed");
-                var ef = UiKit.Text(s, eff, 0.031f, UiKit.BoardInk, 0.24f, TextAlignmentOptions.Left); ef.transform.localPosition = new Vector3(0.13f, y, -0.003f); ef.outlineWidth = 0;
+                var ef = UiKit.Text(s, eff, 0.03f, UiKit.BoardInk, 0.26f, TextAlignmentOptions.Left); ef.transform.localPosition = new Vector3(0.12f, y, -0.003f); ef.outlineWidth = 0;
                 if (lv < max)
                 {
                     int cost = def.costs[lv]; bool can = pf.coins >= cost; string key = u.key;
-                    var b = AddButton(s, Loc.T($"{cost} 金币", $"{cost} coins"), new Vector3(0.36f, y, -0.01f), new Vector2(0.17f, 0.07f), can ? UiTheme.Peach : UiTheme.Cream, can ? UiTheme.PeachB : UiTheme.CreamB, theme.Icon("coin"), () =>
+                    var b = AddButton(s, Loc.T($"{cost} 金币", $"{cost} coins"), new Vector3(0.37f, y, -0.01f), new Vector2(0.18f, 0.068f), can ? UiTheme.Peach : UiTheme.Cream, can ? UiTheme.PeachB : UiTheme.CreamB, theme.Icon("coin"), () =>
                     {
                         if (g.BuyUpgrade(key)) { BangAudio.Ui("buff_gold", 0.9f); PlayFx.Instance?.Glitter(_screen.position, new Color(1f, 0.85f, 0.35f), 16, 0.6f); }
                         ShowShop(_shopBack);
-                    }, 0.03f);
+                    }, 0.029f);
                     b.interactable = can;
                 }
             }
-            AddButton(s, Loc.T("返回", "Back"), new Vector3(0, -0.3f, -0.01f), new Vector2(0.26f, 0.075f), UiTheme.Sky, UiTheme.SkyB, theme.Icon("home"), () => _shopBack?.Invoke(), 0.04f);
+            AddButton(s, Loc.T("返回", "Back"), new Vector3(0, -0.385f, -0.01f), new Vector2(0.26f, 0.075f), UiTheme.Sky, UiTheme.SkyB, theme.Icon("home"), () => _shopBack?.Invoke(), 0.04f);
         }
 
         // 臂长校准（头显首次进入 / 设置里）：双臂前伸保持 1.5 秒
@@ -822,6 +906,9 @@ namespace Bang.Play.UI
             _bannerSub = UiKit.Text(_banner, "", 0.036f, Color.white, 0.74f, TextAlignmentOptions.Center, 0.32f); _bannerSub.transform.localPosition = new Vector3(0, 0.008f, -0.01f);
             foreach (var bt in new[] { _bannerMain, _bannerSub }) { bt.enableAutoSizing = true; bt.fontSizeMin = bt.fontSize * 0.55f; bt.fontSizeMax = bt.fontSize; bt.enableWordWrapping = false; bt.overflowMode = TextOverflowModes.Ellipsis; }
             _bannerIcon = UiKit.Image(_banner, theme.ribbon, 0.14f); _bannerIcon.transform.localPosition = new Vector3(-0.3f, 0.045f, -0.014f); _bannerIcon.gameObject.SetActive(false);   // 获得增益：缎带左边放该增益的图标
+            _bannerRends.Clear();
+            foreach (var r in _banner.GetComponentsInChildren<Renderer>(true))
+                if (!(r is MeshRenderer mr && mr.GetComponent<TextMeshPro>())) _bannerRends.Add(r);
             _banner.gameObject.SetActive(false); _bannerHome = _banner.localPosition;
             // 教学卡（门洞左侧、胸口高度）
             _lessonCard = UiKit.Node(transform, "LessonCard", Vector3.zero);
@@ -899,6 +986,7 @@ namespace Bang.Play.UI
         {
             foreach (var r in _wavePips) if (r) Destroy(r.gameObject);
             _wavePips.Clear();
+            _lastPipColors.Clear();
             float step = n <= 6 ? 0.085f : n <= 8 ? 0.075f : n <= 10 ? 0.067f : 0.06f, ih = Mathf.Min(0.085f, step * 1.05f);
             float label = 0.2f, w = label + n * step + 0.08f;
             if (_flagPanel) Destroy(_flagPanel.gameObject);                // 厚板尺寸烘在网格里：格数变了就换一块
@@ -908,7 +996,7 @@ namespace Bang.Play.UI
             for (int i = 0; i < n; i++)
             {
                 var f = UiKit.Image(_flagRow, theme.Icon("flag"), ih); f.transform.localPosition = new Vector3(x0 + i * step, 0, -0.004f);
-                _wavePips.Add(f); _pipScale = f.transform.localScale;
+                _wavePips.Add(f); _lastPipColors.Add(new Color(-1f, -1f, -1f, -1f)); _pipScale = f.transform.localScale;
             }
             _flagShown = 0;
         }
@@ -1005,17 +1093,23 @@ namespace Bang.Play.UI
             if (bossBar) prog = (float)(bhp / bmax);
             _meterShown = bossBar ? Mathf.MoveTowards(_meterShown, prog, dt * 1.6f) : Mathf.MoveTowards(_meterShown, prog, dt * 0.8f);
             float w = Mathf.Max(0.052f, 0.76f * _meterShown);
-            UiKit.SetPanelSize(_meterFill, new Vector2(w, 0.048f), 0.005f);
-            _meterFill.transform.localPosition = new Vector3(-0.48f + w * 0.5f, -0.01f, -0.007f);
+            if (Mathf.Abs(w - _lastMeterW) > 0.0005f)
+            {
+                _lastMeterW = w;
+                UiKit.SetPanelSize(_meterFill, new Vector2(w, 0.048f), 0.005f);
+                _meterFill.transform.localPosition = new Vector3(-0.48f + w * 0.5f, -0.01f, -0.007f);
+            }
             var tabT = _meterText.transform.parent;
             if (tabT) tabT.localScale = Vector3.one * (g.bossWarnT > 0 ? 1f + 0.08f * Mathf.Abs(Mathf.Sin(Time.time * 4.5f)) : 1f);   // 预警时标签一跳一跳
-            _meterText.text = g.bossWarnT > 0 ? Loc.T("Boss 来袭！", "Boss Incoming!") : bossBar ? (bn > 1 ? Loc.T($"Boss ×{bn}", $"Boss ×{bn}") : FinalTag(wave) + Loc.T(b0.k.name, b0.k.en))
+            string meterStr = g.bossWarnT > 0 ? Loc.T("Boss 来袭！", "Boss Incoming!") : bossBar ? (bn > 1 ? Loc.T($"Boss ×{bn}", $"Boss ×{bn}") : FinalTag(wave) + Loc.T(b0.k.name, b0.k.en))
                 : lesson ? Loc.T("热身", "Warm-up") : g.run?.mode == "endless" ? Loc.T($"无尽 · 第 {wave + 1} 波", $"Endless · Wave {wave + 1}") : Loc.T($"第 {wave + 1} / {WaveCount()} 波", $"Wave {wave + 1} / {WaveCount()}");
+            if (meterStr != _lastMeterText) { _lastMeterText = meterStr; _meterText.text = meterStr; }
             if (_bossMoveText)
             {
                 Bang.Logic.Enemy bs = null;
                 foreach (var e in g.enemies) if (!e.dead && e.state != "gone" && Bang.Logic.Game.IsBoss(e) && (bs == null || e.bossStage > bs.bossStage)) bs = e;
-                _bossMoveText.text = bossBar && bs != null && g.bossWarnT <= 0 ? BossMoveLine(bs) : "";
+                string moveStr = bossBar && bs != null && g.bossWarnT <= 0 ? BossMoveLine(bs) : "";
+                if (moveStr != _lastBossMoveText) { _lastBossMoveText = moveStr; _bossMoveText.text = moveStr; }
             }
             // 插旗：格数 = 这一章插满要几面（按章 8～12），亮几面就是插了几面；只差最后一面时最后一格闪
             int need = Mathf.Max(1, g.FlagsToFull);
@@ -1029,7 +1123,11 @@ namespace Bang.Play.UI
                 float pulse = danger ? 0.5f + 0.5f * Mathf.Sin(Time.time * 8f) : 0f;
                 var c = fill >= 0.999f ? UiKit.ToonRed : Color.Lerp(new Color(UiKit.ToonInk.r, UiKit.ToonInk.g, UiKit.ToonInk.b, 0.28f), UiKit.ToonRed, fill);   // 没插的旗：奶油底上的淡紫剪影
                 if (danger) c = Color.Lerp(c, new Color(1f, 0.35f, 0.4f, 1f), pulse);
-                UiKit.SetTint(_wavePips[i], c);
+                if (i < _lastPipColors.Count && _lastPipColors[i] != c)
+                {
+                    _lastPipColors[i] = c;
+                    UiKit.SetTint(_wavePips[i], c);
+                }
                 float pop = fill >= 0.999f ? 1.08f : 1f;
                 _wavePips[i].transform.localScale = _pipScale * pop * (danger ? 1f + 0.12f * pulse : 1f);
             }
@@ -1040,7 +1138,7 @@ namespace Bang.Play.UI
                 float s = UiKit.Back(_bannerT / 0.3f);
                 float a = _bannerLife > 0 ? Mathf.Clamp01((_bannerLife - _bannerT) / 0.35f) : 1f;
                 _banner.localScale = Vector3.one * BannerScale * s * Mathf.Lerp(0.85f, 1f, a);
-                foreach (var r in _banner.GetComponentsInChildren<Renderer>()) if (!(r is MeshRenderer mr && mr.GetComponent<TextMeshPro>())) UiKit.SetAlpha(r, a);
+                for (int bi = 0; bi < _bannerRends.Count; bi++) if (_bannerRends[bi]) UiKit.SetAlpha(_bannerRends[bi], a);
                 _bannerMain.alpha = a; _bannerSub.alpha = a;
                 if (_bannerLife > 0 && _bannerT >= _bannerLife) { _banner.gameObject.SetActive(false); _bannerT = -1f; BannerAtEye(false); }
             }
@@ -1074,6 +1172,30 @@ namespace Bang.Play.UI
             return best;
         }
 
+        void UpdateMenuGazeDot(Ray gaze, bool show)
+        {
+            if (!_gazeDot) return;
+            bool on = show && driver && driver.input is Input.PicoInput && _pickPoint.HasValue;
+            if (_gazeDot.gameObject.activeSelf != on) _gazeDot.gameObject.SetActive(on);
+            if (!on) return;
+            var pt = _pickPoint.Value;
+            var toEye = gaze.origin - pt;
+            var dir = toEye.sqrMagnitude > 1e-4f ? toEye.normalized : -gaze.direction;
+            _gazeDot.position = pt + dir * 0.012f;
+            _gazeDot.rotation = Quaternion.LookRotation(-dir, Vector3.up);
+        }
+
+        void UpdateControllerNotice()
+        {
+            if (!_ctrlTip) return;
+            bool want = driver && driver.input is Input.PicoInput pi && pi.IsControllerMode;
+            if (want == _ctrlTipShown) return;
+            _ctrlTipShown = want;
+            _ctrlTip.gameObject.SetActive(want);
+            if (want && _ctrlTipText)
+                _ctrlTipText.text = Loc.T("请放下手柄，直接使用双手手势游玩", "Set down controllers to play with hand tracking");
+        }
+
         /// <summary>每帧由 GameDriver 调用（在规则层之前）：返回 true 表示这一帧的手势已被界面吃掉（不再交给规则层）。</summary>
         public bool Tick(FrameInput frame, Ray gaze, float dt)
         {
@@ -1087,8 +1209,10 @@ namespace Bang.Play.UI
                 t.localScale = s0 * (k <= 0 ? 0.001f : UiKit.Back(k));
             }
             TickEpilogue(dt);
+            UpdateControllerNotice();
             if (_state == "hud")
             {
+                UpdateMenuGazeDot(gaze, false);
                 TickHud(dt); CheckPalmPause(frame, dt);
                 // HUD 上只有暂停按钮可点：看着它时捏合，或开枪打它（用户：所有按钮都要能用开枪确认）。
                 // 开枪要先盯着它 0.3 秒——打门口小怪时视线扫过按钮的那一下不算，免得一枪误点暂停
@@ -1096,41 +1220,47 @@ namespace Bang.Play.UI
                 if (hp != _hoverBtn) { if (_hoverBtn) _hoverBtn.SetHover(false); _hoverBtn = hp; if (hp) hp.SetHover(true); }
                 _pauseGazeT = _hoverBtn == _pauseBtn && _pauseBtn ? _pauseGazeT + dt : 0f;
                 if (_hoverBtn == _pauseBtn && _pauseBtn)
-                    foreach (var side in new[] { "left", "right" })
+                    for (int si = 0; si < HandSides.Length; si++)
                     {
+                        var side = HandSides[si];
                         var h = frame.hands?.Get(side); if (h?.events == null) continue;
-                        foreach (var ev in h.events)
+                        for (int ei = 0; ei < h.events.Count; ei++)
                         {
+                            var ev = h.events[ei];
                             if (ev is PinchStartEvent) { _pauseBtn.Click(); return true; }
                             if (ev is FireEvent && _pauseGazeT >= 0.3f) { driver.CosmeticShot(side, _pickPoint); _pauseBtn.Click(); return true; }
                         }
                     }
                 return false;
             }
-            if (_state == "calibrate") TickCalibrate();
+            if (_state == "calibrate") { UpdateMenuGazeDot(gaze, false); TickCalibrate(); }
             if (_state == "title" && _practice)
             {
                 // 封面：手指枪练习（开枪 / 握拳交给 CoverPractice；打中大按钮、积木就等于点了它），捏合照样点按钮
                 _practice.Tick(frame, gaze, dt);
                 var hv = Pick(gaze);
+                UpdateMenuGazeDot(gaze, hv != null);
                 if (hv != _hoverBtn) { if (_hoverBtn) _hoverBtn.SetHover(false); _hoverBtn = hv; if (hv) hv.SetHover(true); }
-                foreach (var side in new[] { "left", "right" })
+                for (int si = 0; si < HandSides.Length; si++)
                 {
-                    var h = frame.hands?.Get(side); if (h?.events == null) continue;
-                    foreach (var ev in h.events) if (ev is PinchStartEvent && _hoverBtn) _hoverBtn.Click();
+                    var h = frame.hands?.Get(HandSides[si]); if (h?.events == null) continue;
+                    for (int ei = 0; ei < h.events.Count; ei++) if (h.events[ei] is PinchStartEvent && _hoverBtn) _hoverBtn.Click();
                 }
                 return true;                                                        // 封面上的手势都不交给规则层
             }
-            if (_buttons.Count == 0 && !(_state == "title" && _stageBtns.Count > 0)) return false;
+            if (_buttons.Count == 0 && !(_state == "title" && _stageBtns.Count > 0)) { UpdateMenuGazeDot(gaze, false); return false; }
 
             var hover = Pick(gaze);
+            UpdateMenuGazeDot(gaze, hover != null);
             if (hover != _hoverBtn) { if (_hoverBtn) _hoverBtn.SetHover(false); _hoverBtn = hover; if (hover) hover.SetHover(true); }
             bool consumed = false;
-            foreach (var side in new[] { "left", "right" })
+            for (int si = 0; si < HandSides.Length; si++)
             {
+                var side = HandSides[si];
                 var h = frame.hands?.Get(side); if (h?.events == null) continue;
-                foreach (var ev in h.events)
+                for (int ei = 0; ei < h.events.Count; ei++)
                 {
+                    var ev = h.events[ei];
                     if (ev is PinchStartEvent && _hoverBtn) { _hoverBtn.Click(); consumed = true; }
                     else if (ev is FireEvent && GunsInMenu)
                     {

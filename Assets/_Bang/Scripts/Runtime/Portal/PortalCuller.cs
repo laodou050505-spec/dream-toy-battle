@@ -22,6 +22,7 @@ namespace Bang.Portal
         readonly List<Vector4> _windows = new(), _cover = new();
         readonly Vector3[] _pts = new Vector3[9];
         int _frame;
+        Camera _cam;
 
         void OnEnable() => Collect();
 
@@ -42,8 +43,9 @@ namespace Bang.Portal
         {
             if (!Application.isPlaying) return;
             if ((++_frame & 1) == 1) return;                     // 每两帧算一次
-            var cam = Camera.main; if (!cam) return;
-            Evaluate(cam.transform.position);
+            if (!_cam) _cam = Camera.main;
+            if (!_cam) return;
+            Evaluate(_cam.transform.position);
         }
 
         /// <summary>按眼睛位置算一遍可见性并应用（编辑器里也能调，用来统计负载）。</summary>

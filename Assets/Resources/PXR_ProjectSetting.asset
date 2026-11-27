@@ -15,14 +15,14 @@ MonoBehaviour:
   useContentProtect: 0
   handTracking: 1
   adaptiveHand: 0
-  highFrequencyHand: 0
-  openMRC: 1
+  highFrequencyHand: 1
+  openMRC: 0
   faceTracking: 0
   lipsyncTracking: 0
   eyeTracking: 1
   eyetrackingCalibration: 0
   enableETFR: 0
-  foveationLevel: 0
+  foveationLevel: 2
   latelatching: 0
   latelatchingDebug: 0
   enableSubsampled: 0

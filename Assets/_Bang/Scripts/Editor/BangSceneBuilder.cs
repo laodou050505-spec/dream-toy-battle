@@ -218,18 +218,22 @@ namespace Bang.EditorTools
             var cam = camGO.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.93f, 0.9f, 0.96f, 1);
-            cam.nearClipPlane = 0.02f; cam.farClipPlane = 80; cam.fieldOfView = 70;
+            cam.nearClipPlane = 0.05f; cam.farClipPlane = 80; cam.fieldOfView = 70;
             var data = camGO.AddComponent<UniversalAdditionalCameraData>();
             data.renderPostProcessing = false;   // MR 透视下后处理会破坏 alpha 且耗性能，真机不用后处理，画面靠材质与光照
+            data.renderShadows = false;          // 场景与动态角色均采用脚底 BlobShadow，关闭无用实时阴影 Pass
             camGO.tag = "MainCamera";
             camGO.AddComponent<AudioListener>();   // 耳朵在头上：没有它整个游戏没有任何声音（用户真机反馈“游戏没有声音”）
             var tpd = camGO.AddComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
             tpd.positionInput = new InputActionProperty(new InputAction("HeadPos", InputActionType.Value, "<XRHMD>/centerEyePosition", expectedControlType: "Vector3"));
             tpd.rotationInput = new InputActionProperty(new InputAction("HeadRot", InputActionType.Value, "<XRHMD>/centerEyeRotation", expectedControlType: "Quaternion"));
+            tpd.trackingStateInput = new InputActionProperty(new InputAction("Tracking State", InputActionType.Value, "<XRHMD>/trackingState", expectedControlType: "Integer"));
             var pxr = origin.gameObject.AddComponent<ByteDance.PICO.XR.PXR_Manager>();
             pxr.eyeTracking = true;
+            pxr.foveationLevel = ByteDance.PICO.XR.FoveationLevel.High;
+            pxr.openMRC = false;
             var pc = ByteDance.PICO.XR.PXR_ProjectSetting.GetProjectConfig();
-            if (pc != null) { pc.handTracking = true; pc.eyeTracking = true; pc.videoSeeThrough = true; EditorUtility.SetDirty(pc); }
+            if (pc != null) { pc.handTracking = true; pc.highFrequencyHand = true; pc.eyeTracking = true; pc.videoSeeThrough = true; pc.openMRC = false; pc.foveationLevel = ByteDance.PICO.XR.FoveationLevel.High; EditorUtility.SetDirty(pc); }
             origin.gameObject.AddComponent<MRBootstrap>().cam = cam;
             return cam;
         }

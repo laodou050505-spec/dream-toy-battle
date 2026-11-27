@@ -27,6 +27,7 @@ Shader "Bang/BubbleFilm"
             half3 hue(half h) { return saturate(abs(frac(h + half3(0, 0.333, 0.667)) * 6 - 3) - 1); }
             half4 frag(V i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float t = _Time.y * _Speed;
                 float3 vd = normalize(GetWorldSpaceViewDir(i.ws));
                 half ndv = abs(dot(normalize(i.n), vd));

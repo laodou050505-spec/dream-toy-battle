@@ -11,6 +11,7 @@ namespace Bang.Play
         float _shown, _target, _fill = 1, _fillShown = 1, _flash, _goldA, _goldB;
         Color _color = new Color(1f, 0.45f, 0.55f, 1);
         static readonly int IdFill = Shader.PropertyToID("_Fill"), IdColor = Shader.PropertyToID("_Color"), IdA = Shader.PropertyToID("_GoldA"), IdB = Shader.PropertyToID("_GoldB"), IdAlpha = Shader.PropertyToID("_Alpha"), IdBack = Shader.PropertyToID("_Back");
+        static Camera _cachedCam;
 
         public static RingView Create(Transform parent, Material mat, float size)
         {
@@ -44,7 +45,7 @@ namespace Bang.Play
             if (!_r) { _r = GetComponent<MeshRenderer>(); if (!_r) return; }
             _fillShown = Mathf.MoveTowards(_fillShown, _fill, dt * (_fill < _fillShown ? 1.6f : 4f));
             _flash = Mathf.MoveTowards(_flash, 0, dt * 5f);
-            var cam = Camera.main;
+            var cam = _cachedCam ? _cachedCam : (_cachedCam = Camera.main);
             if (cam) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, cam.transform.up);
             _mpb.Clear();
             _mpb.SetFloat(IdFill, _fillShown);

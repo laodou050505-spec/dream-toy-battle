@@ -61,6 +61,7 @@ Shader "Bang/CandyGun"
             float3 hash33(float3 p) { p = frac(p * float3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return frac((p.xxy + p.yxx) * p.zyx); }
             half4 frag(V i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float3 n = normalize(i.n); float3 vd = normalize(GetWorldSpaceViewDir(i.ws));
                 Light ml = GetMainLight(); float3 L = ml.direction;
                 half ndl = dot(n, L);

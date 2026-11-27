@@ -114,8 +114,11 @@ namespace Bang.Play
 
         // ───────── 弹药牌：深莓色小药丸（和桃色糖果枪拉开明度），白色大数字；剩 5 发变琥珀色，打空变珊瑚红并弹出“握拳换弹”提示卡 ─────────
         /// <summary>切换语言后：弹药牌和“握拳换弹”卡下一帧按新语言（字体）重建。</summary>
-        public void ResetLabels() { if (_badge) Destroy(_badge.gameObject); if (_tip) Destroy(_tip.gameObject); _badge = null; _tip = null; _lastAmmo = -1; }
+        public void ResetLabels() { if (_badge) Destroy(_badge.gameObject); if (_tip) Destroy(_tip.gameObject); _badge = null; _tip = null; _lastAmmo = -1; _shownAmmo = -2; _shownMag = -1; _shownRapid = false; _shownColorTier = -1; _goldTipJamState = -1; }
         Transform _badge, _tip; MeshRenderer _badgeBg; TextMeshPro _badgeText; float _emptyT, _tipShow; int _lastAmmo = -1;
+        int _shownAmmo = -2, _shownMag = -1, _shownColorTier = -1; bool _shownRapid;
+        Camera _cam;
+        Camera MainCam => _cam ? _cam : (_cam = Camera.main);
         static readonly Color BadgeInk = new(0.29f, 0.17f, 0.36f, 0.94f), BadgeLow = new(0.93f, 0.6f, 0.16f, 0.96f), BadgeEmpty = new(0.92f, 0.33f, 0.36f, 0.97f);
 
         void SyncAmmo(Weapon w, Game g, bool reloading)
@@ -136,18 +139,29 @@ namespace Bang.Play
             }
             int mag = g.MagOf(w.gun);
             bool empty = w.ammo == 0 && !reloading;
+            bool rapid = g.rapidT > 0;
             if (w.ammo == 0 && _lastAmmo > 0) { BangAudio.At("reload_jam", transform.position, 0.6f, 1.3f); }    // 打空的那一下：提示音
             _lastAmmo = w.ammo;
-            _badge.gameObject.SetActive(!reloading);
-            _badgeText.text = g.rapidT > 0 ? "<b>MAX</b>" : $"<b>{w.ammo}</b><size=60%><alpha=#B0>/{mag}";
-            var bc = empty ? BadgeEmpty : w.ammo <= 5 ? BadgeLow : BadgeInk;
-            UI.UiKit.SetPanelColors(_badgeBg, bc, bc);
+            bool showBadge = !reloading;
+            if (_badge.gameObject.activeSelf != showBadge) _badge.gameObject.SetActive(showBadge);
+            if (_shownAmmo != w.ammo || _shownMag != mag || _shownRapid != rapid)
+            {
+                _shownAmmo = w.ammo; _shownMag = mag; _shownRapid = rapid;
+                _badgeText.text = rapid ? "<b>MAX</b>" : $"<b>{w.ammo}</b><size=60%><alpha=#B0>/{mag}";
+            }
+            int colorTier = empty ? 2 : w.ammo <= 5 ? 1 : 0;
+            if (colorTier != _shownColorTier)
+            {
+                _shownColorTier = colorTier;
+                var bc = colorTier == 2 ? BadgeEmpty : colorTier == 1 ? BadgeLow : BadgeInk;
+                UI.UiKit.SetPanelColors(_badgeBg, bc, bc);
+            }
             _emptyT = empty ? _emptyT + Time.deltaTime : 0;
             _badge.localScale = Vector3.one * (empty ? 1f + 0.12f * Mathf.Abs(Mathf.Sin(_emptyT * 6f)) : 1);
             _tipShow = Mathf.MoveTowards(_tipShow, empty ? 1 : 0, Time.deltaTime * (empty ? 5f : 8f));
             float x = _tipShow - 1f, pop = empty ? 1f + 2.70158f * x * x * x + 1.70158f * x * x : _tipShow;
             _tip.localScale = Vector3.one * Mathf.Max(0, pop) * (1f + 0.04f * Mathf.Sin(_emptyT * 5f));
-            var cam = Camera.main;
+            var cam = MainCam;
             if (cam)
             {
                 _badge.rotation = Quaternion.LookRotation(_badge.position - cam.transform.position, cam.transform.up);
@@ -163,7 +177,7 @@ namespace Bang.Play
 
         // ───────── 金区换弹提示（用户：黄金时间的设定没在玩法中介绍，玩家都不知道）─────────
         // 换弹时圈旁边一张小卡：“转到金色时松拳！”；玩家成功 3 次金区换弹以后不再出现（本次启动内计数）。太早松开卡壳时卡片变成“太早啦”
-        static int _goldsDone; Transform _goldTip; TextMeshPro _goldTipText; float _goldTipK, _jamT;
+        static int _goldsDone; Transform _goldTip; TextMeshPro _goldTipText; float _goldTipK, _jamT; int _goldTipJamState = -1;
         public static void GoldHit() { _goldsDone++; }
         public void JamHint() { _jamT = 1.4f; }
         void SyncGoldTip(bool reloading, bool jam)
@@ -178,10 +192,18 @@ namespace Bang.Play
             }
             _jamT -= Time.deltaTime;
             bool show = (reloading && _goldsDone < 3) || _jamT > 0;
-            _goldTipText.text = _jamT > 0 ? Loc.T("松太早卡壳啦，等金色再松", "Too early! Wait for gold") : Loc.T("转到金色时松拳，换弹更快！", "Open your fist on gold: faster!");
+            int jamState = _jamT > 0 ? 1 : 0;
+            if (jamState != _goldTipJamState)
+            {
+                _goldTipJamState = jamState;
+                _goldTipText.text = jamState == 1 ? Loc.T("松太早卡壳啦，等金色再松", "Too early! Wait for gold") : Loc.T("转到金色时松拳，换弹更快！", "Open your fist on gold: faster!");
+            }
             _goldTipK = Mathf.MoveTowards(_goldTipK, show ? 1 : 0, Time.deltaTime * 7f);
             _goldTip.localScale = Vector3.one * UI.UiKit.Back(_goldTipK) * (show ? 1f : _goldTipK);
-            var cam = Camera.main; if (cam) _goldTip.rotation = Quaternion.LookRotation(_goldTip.position - cam.transform.position, cam.transform.up);
+            if (_goldTipK > 0.001f)
+            {
+                var cam = MainCam; if (cam) _goldTip.rotation = Quaternion.LookRotation(_goldTip.position - cam.transform.position, cam.transform.up);
+            }
         }
     }
 }

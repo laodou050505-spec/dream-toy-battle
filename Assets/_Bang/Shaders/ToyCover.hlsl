@@ -57,7 +57,8 @@ float vnoise(float3 p)
     }
     return r;
 }
-float fbm(float3 p) { return vnoise(p) * 0.55 + vnoise(p * 2.07 + 7.1) * 0.28 + vnoise(p * 4.13 + 3.7) * 0.17; }
+// 精简为 2 层 3D 查找表采样，在移动端保留水彩晕染质感的同时大幅降低片元带宽开销
+float fbm(float3 p) { return vnoise(p) * 0.65 + vnoise(p * 2.13 + 7.1) * 0.35; }
 
 // 覆盖度 0..1：
 //   门口蔓延：以门洞为源头向外长，半径越大轮廓越不规则——低频噪声把边缘推出大片的“舌头”，
@@ -66,15 +67,17 @@ float fbm(float3 p) { return vnoise(p) * 0.55 + vnoise(p * 2.07 + 7.1) * 0.28 + 
 //   过渡带里再叠细碎斑驳（像颜料慢慢渗开）。
 float Coverage(float3 wsReal)
 {
-    float3 ws = ToyProj(wsReal);
-    // 先用便宜的距离判断提前退出（一体机：覆盖壳 / 空间网格铺满整个视野，每个像素都跑三层噪声太贵）：
-    //   噪声能把门口边缘往外推的最大量 ≈ 0.25 + 0.28r（舌头）+ 0.45r（触须）+ 振幅 + 半个过渡带；
-    //   离门口和所有种子都比这还远 → 一定没被覆盖；门口半径已经过 12.5 米 → 一定全覆盖
+    // 快速早退：全覆盖或尚无任何覆盖源时跳过投影与距离循环
     float rD = _ToyDoor.w;
     if (rD >= 12.5) return 1;
+    int cnt0 = (int)_ToySeedCount;
+    if (rD <= 0.001 && cnt0 <= 0) return 0;
+    float3 ws = ToyProj(wsReal);
+    // 先用便宜的距离判断提前退出（一体机：覆盖壳 / 空间网格铺满整个视野，每个像素都跑噪声太贵）：
+    //   噪声能把门口边缘往外推的最大量 ≈ 0.25 + 0.28r（舌头）+ 0.45r（触须）+ 振幅 + 半个过渡带；
+    //   离门口和所有种子都比这还远 → 一定没被覆盖
     float3 doorP = ToyProj(_ToyDoor.xyz);
     bool maybe = rD > 0.001 && distance(ws, doorP) < rD * 1.75 + 0.3 + _NoiseAmp + _EdgeWidth + _ToyBurstMax;
-    int cnt0 = (int)_ToySeedCount;
     [loop] for (int j = 0; j < 16 && !maybe; j++)
     {
         if (j >= cnt0) break;
@@ -92,7 +95,7 @@ float Coverage(float3 wsReal)
         float3 d = ws - doorP;
         float dist = length(d);
         float3 dir = d / max(dist, 1e-3);
-        float lobes = fbm(ws * 0.55 + 11.3) - 0.5;                                   // 大片舌头
+        float lobes = vnoise(ws * 0.55 + 11.3) - 0.5;                                 // 大片舌头（单层 3D 采样，省 2 次采样）
         float fingers = vnoise(dir * 3.4 + float3(0, 0, t * 0.01)) - 0.5;          // 指状触须（按方向）
         fingers = sign(fingers) * pow(abs(fingers) * 2, 1.6) * 0.5;
         float edge = r - dist + lobes * 2 * (0.25 + 0.28 * r) + fingers * 2 * 0.45 * r * saturate(r - 0.4)

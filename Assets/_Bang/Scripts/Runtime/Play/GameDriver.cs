@@ -80,8 +80,13 @@ namespace Bang.Play
 
         void Start()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android 头显环境强制切换到 XR 输入，彻底规避首帧 XRSettings.isDeviceActive 竞态
+            if (xrInput) { if (input) input.enabled = false; input = xrInput; }
+#else
             if (xrInput && !Application.isEditor && UnityEngine.XR.XRSettings.isDeviceActive) { if (input) input.enabled = false; input = xrInput; }
             else if (xrInput) xrInput.enabled = false;
+#endif
             Game = new Game(new GameOpts { store = new PrefsSaveStore() });
             _worlds = GetComponent<ChapterWorlds>(); if (!_worlds) _worlds = gameObject.AddComponent<ChapterWorlds>();
             if (input is PicoInput pi && Game.profile.armLen > 0) pi.armLen = Game.profile.armLen;
@@ -91,7 +96,9 @@ namespace Bang.Play
             if (reticleMat) _lock = LockReticle.Create(transform, reticleMat, reticleGlowMat, reticleGlowTex);
             if (shieldPrefab) _shield = ShieldView.Create(shieldPrefab, transform);
             if (badges) { EnemyView.FrostIcon = badges.freeze; EnemyView.IconMat = badges.iconMat; }
-            _perf = gameObject.AddComponent<PerfLog>(); _perf.driver = this;   // 真机性能记录（logcat [BangPerf] + 每波写进游玩记录）
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            _perf = gameObject.AddComponent<PerfLog>(); _perf.driver = this;   // 仅在开发/编辑器版本启用性能日志采集
+#endif
             EnemyView.OutlineMat = outlineMat;
             if (ui && ui.theme) EnemyView.SparkleMat = ui.theme.sparkleMat;
             RoomToyification.Instance?.ClearAll(); _doorSeeds.Clear(); _doorSeedKey = -1;
@@ -367,10 +374,26 @@ namespace Bang.Play
             if (target.HasValue) fx?.HitStar(to);
         }
 
+        static readonly string[] GunSides = { "right", "left" };
+        static readonly string[] ChMusicKeys = { "ch0", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7" };
+        static readonly System.Comparison<(Vector3, bool)> CompareOffTargets = (a, b) => b.Item2.CompareTo(a.Item2);
+        static MaterialPropertyBlock _bulletMpb;
+        Camera _mainCam;
+        Camera MainCam => _mainCam ? _mainCam : (_mainCam = Camera.main);
+
+        /// <summary>在改装台 / 枪架切换已解锁武器并即时刷新手持视图。</summary>
+        public bool EquipGun(string side, string gunId)
+        {
+            if (Game == null || !Game.SetLoadout(side, gunId)) return false;
+            EnsureGuns();
+            return true;
+        }
+
         void EnsureGuns()
         {
-            foreach (var side in new[] { "right", "left" })
+            for (int si = 0; si < GunSides.Length; si++)
             {
+                var side = GunSides[si];
                 bool want = Game.weapons.Get(side) != null && gunPrefab;
                 if (want && !_guns.ContainsKey(side))
                 {
@@ -405,7 +428,7 @@ namespace Bang.Play
             HandleKeys();
             var frame = input.Poll(dt);
             bool consumed; using (PmUi.Auto()) consumed = ui && ui.Tick(frame, input.GazeWorld, dt);
-            if (consumed && frame.hands != null) { if (frame.hands.left != null) frame.hands.left.events = new List<HandEvent>(); if (frame.hands.right != null) frame.hands.right.events = new List<HandEvent>(); }
+            if (consumed && frame.hands != null) { frame.hands.left?.events?.Clear(); frame.hands.right?.events?.Clear(); }
             if (!(ui && ui.Paused))
             {
                 ToyTime.Tick();
@@ -458,8 +481,9 @@ namespace Bang.Play
                     var v = kv.Value; if (!v || v.data.dead || v.data.state == "leave" || v.data.state == "flee" || !v.visible) continue;
                     _offTargets.Add((v.transform.position + Vector3.up * 0.2f, v.data.state == "plant"));
                 }
-            _offTargets.Sort((a, b) => b.Item2.CompareTo(a.Item2));      // 正在插旗的优先
-            offscreen.Tick(Camera.main ? Camera.main.transform : null, _offTargets, dt);
+            _offTargets.Sort(CompareOffTargets);                        // 正在插旗的优先（静态比较器零 GC）
+            var mc = MainCam;
+            offscreen.Tick(mc ? mc.transform : null, _offTargets, dt);
         }
 
         bool _hot; float _tickT;
@@ -472,9 +496,11 @@ namespace Bang.Play
             float inten = Mathf.Clamp01(toy * 0.9f + alive * 0.06f + (Game.SurgeWarning ? 0.5f : 0f));
             _hot = _hot ? inten > 0.38f : inten > 0.58f;               // 回差：不会在两首之间来回抖
             bool big = Game.run?.waveDef != null && Game.run.waveDef.big;
+            int wIdx = CHAPTERS.World(chapter);
+            string chKey = wIdx >= 0 && wIdx < ChMusicKeys.Length ? ChMusicKeys[wIdx] : "low";
             string want = ph switch
             {
-                "wave" => BossAlive() || Game.bossWarnT > 0 ? "boss" : big ? "big" : _hot ? "high" : music.Has("ch" + CHAPTERS.World(chapter)) && Game.run.mode == "chapter" ? "ch" + CHAPTERS.World(chapter) : "low",
+                "wave" => BossAlive() || Game.bossWarnT > 0 ? "boss" : big ? "big" : _hot ? "high" : music.Has(chKey) && Game.run.mode == "chapter" ? chKey : "low",
                 "lesson" => "low",
                 "rest" or "station" or "clear" => "rest",
                 "lost" => null,
@@ -683,8 +709,8 @@ namespace Bang.Play
                     {
                         t.localScale = Vector3.one * 1.8f;
                         var tint = b.kind == "grab" ? new Color(0.72f, 0.45f, 1f) : new Color(1f, 0.78f, 0.25f);
-                        var mpb = new MaterialPropertyBlock();
-                        foreach (var r in t.GetComponentsInChildren<Renderer>()) { r.GetPropertyBlock(mpb); mpb.SetColor("_BaseColor", tint); r.SetPropertyBlock(mpb); }
+                        _bulletMpb ??= new MaterialPropertyBlock();
+                        foreach (var r in t.GetComponentsInChildren<Renderer>()) { _bulletMpb.Clear(); r.GetPropertyBlock(_bulletMpb); _bulletMpb.SetColor("_BaseColor", tint); r.SetPropertyBlock(_bulletMpb); }
                     }
                     t.position = LogicSpace.ToUnity(b.pos);
                     AddDartTrail(t);

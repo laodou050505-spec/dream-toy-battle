@@ -39,6 +39,7 @@ Shader "Bang/PortalVortex"
             float h11(float x) { return frac(sin(x * 127.1) * 43758.5453); }
             half4 frag(V i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float t = _Time.y * _Speed;
                 float r = i.uv.y;                                     // 0 边缘 → 1 中心
                 float band = saturate(1 - r / _Width);

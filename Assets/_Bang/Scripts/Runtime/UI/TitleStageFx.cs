@@ -22,7 +22,8 @@ namespace Bang.Play.UI
         static readonly Color Warm = new(1f, 0.78f, 0.42f);
         const float OpenK = 0.42f;                                     // 幕布拉开后的宽度比例
 
-        class Actor { public Transform t; public Vector3 p0, s0; public Quaternion r0; public float phase, ouchT = -1f; public Bang.Play.EnemyRig rig; public float keyAng; public bool floaty; public string role; public MeshFilter[] feet; public float floor; }
+        struct FootCache { public Transform t; public Vector3 c0, c1, c2, c3, c4, c5, c6, c7; }
+        class Actor { public Transform t; public Vector3 p0, s0; public Quaternion r0; public float phase, ouchT = -1f; public Bang.Play.EnemyRig rig; public float keyAng; public bool floaty; public string role; public FootCache[] feet; public float floor; }
         readonly List<Actor> _cast = new();
         readonly List<(Transform t, Vector3 p0, Quaternion r0, float ph)> _float = new();
 
@@ -49,7 +50,24 @@ namespace Bang.Play.UI
                     var a = new Actor { t = c, p0 = c.localPosition, s0 = c.localScale, r0 = c.localRotation, phase = i++ * 0.9f, rig = c.GetComponent<Bang.Play.EnemyRig>(), floaty = c.name.Contains("Balloon") };
                     a.role = c.name.StartsWith("Planter_A") ? "wave" : c.name.StartsWith("Planter_B") ? "jump" : c.name.StartsWith("Brute") ? "stomp" : c.name.StartsWith("Mouse") ? "hop" : a.floaty ? "float" : "idle";
                     if (a.rig && a.rig.pack) a.rig.pack.gameObject.SetActive(false);     // 背后的小旗从正面看像个“鸟嘴”（用户：玩具有点粗糙）：台上不背旗
-                    a.feet = System.Array.FindAll(c.GetComponentsInChildren<MeshFilter>(true), m => m.name.Contains("Foot") && m.sharedMesh);
+                    // 在初始化时一次性缓存脚部局部包围盒 8 个角点，彻底消除每帧读取 sharedMesh.vertices 造成的 50+ KB/帧 GC
+                    var mfs = c.GetComponentsInChildren<MeshFilter>(true);
+                    var fcList = new List<FootCache>(2);
+                    for (int fi = 0; fi < mfs.Length; fi++)
+                    {
+                        var mf = mfs[fi];
+                        if (!mf || !mf.sharedMesh || !mf.name.Contains("Foot")) continue;
+                        var b = mf.sharedMesh.bounds; var mn = b.min; var mx = b.max;
+                        fcList.Add(new FootCache
+                        {
+                            t = mf.transform,
+                            c0 = new Vector3(mn.x, mn.y, mn.z), c1 = new Vector3(mx.x, mn.y, mn.z),
+                            c2 = new Vector3(mn.x, mx.y, mn.z), c3 = new Vector3(mx.x, mx.y, mn.z),
+                            c4 = new Vector3(mn.x, mn.y, mx.z), c5 = new Vector3(mx.x, mn.y, mx.z),
+                            c6 = new Vector3(mn.x, mx.y, mx.z), c7 = new Vector3(mx.x, mx.y, mx.z),
+                        });
+                    }
+                    a.feet = fcList.ToArray();
                     a.floor = FeetMin(a, cast);
                     _cast.Add(a);
                 }
@@ -65,15 +83,26 @@ namespace Bang.Play.UI
 
         public Transform FindDeepPublic(string path) => FindDeep(path);
 
-        /// <summary>脚底最低点（Cast 局部坐标）：鞠躬、落地压扁时脚会往下沉，低于站立时的高度就把整个演员抬回来（不踩进台面）。</summary>
+        /// <summary>脚底最低点（Cast 局部坐标）：用初始化缓存的包围盒 8 角点零 GC 投影，替代每帧拷贝 sharedMesh.vertices。</summary>
         static float FeetMin(Actor a, Transform cast)
         {
-            if (a.feet == null || a.feet.Length == 0) return float.NaN;
+            if (a.feet == null || a.feet.Length == 0 || !cast) return float.NaN;
             float m = float.MaxValue;
-            foreach (var f in a.feet)
+            var w2c = cast.worldToLocalMatrix;
+            for (int fi = 0; fi < a.feet.Length; fi++)
             {
-                var vs = f.sharedMesh.vertices; var l2w = f.transform.localToWorldMatrix; var w2c = cast.worldToLocalMatrix;
-                for (int i = 0; i < vs.Length; i++) { float y = w2c.MultiplyPoint3x4(l2w.MultiplyPoint3x4(vs[i])).y; if (y < m) m = y; }
+                ref readonly var f = ref a.feet[fi];
+                if (!f.t) continue;
+                var mat = w2c * f.t.localToWorldMatrix;
+                float y;
+                y = mat.MultiplyPoint3x4(f.c0).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c1).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c2).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c3).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c4).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c5).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c6).y; if (y < m) m = y;
+                y = mat.MultiplyPoint3x4(f.c7).y; if (y < m) m = y;
             }
             return m;
         }
@@ -113,7 +142,9 @@ namespace Bang.Play.UI
             float want = open > 0.95f ? 1f : 0f;
             _tie = Mathf.MoveTowards(_tie, want, _lastDt * (want > _tie ? 2.2f : 6f));
             float ts = want > 0 ? UiKit.Back(_tie) : _tie;
-            foreach (var tb in new[] { _tieL, _tieR }) if (tb) tb.localScale = Vector3.one * Mathf.Max(0.001f, ts);
+            var tScale = Vector3.one * Mathf.Max(0.001f, ts);
+            if (_tieL) _tieL.localScale = tScale;
+            if (_tieR) _tieR.localScale = tScale;
             float k = Mathf.Lerp(1f, OpenK, open);
             if (_curL) { var s = _curL.localScale; _curL.localScale = new Vector3(k, s.y, s.z); }
             if (_curR) { var s = _curR.localScale; _curR.localScale = new Vector3(-k, s.y, s.z); }
