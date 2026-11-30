@@ -238,7 +238,19 @@ namespace Bang.Play.UI
                     || (g.profile.unlocked.TryGetValue("bubble", out var ubl) && ubl);
                 if (hasArmory)
                 {
-                    AddBtn(s, Loc.T("枪架 · 改装台", "Armory · Shop"), new Vector3(0, -0.5f, -0.26f), new Vector2(0.38f, 0.085f), UiKit.BtnStyle.Secondary, () => ShowShop(ShowTitle), 0.034f);
+                    var armory = AddBtn(s, Loc.T("枪架 · 改装台", "Armory · Shop"), new Vector3(0, -0.5f, -0.26f), new Vector2(0.38f, 0.085f), UiKit.BtnStyle.Secondary, () => ShowShop(ShowTitle), 0.034f);
+                    // 11-30：原来按固定坐标摆，正好落在舞台台面里（看不见也点不到），舞台还会按天花板高度下移最多 15 cm。
+                    // 改成跟着舞台上“开始”大按钮走：放在它正下方、左右居中。剧场和界面层都挂在菜单锚点下（界面层不旋转），
+                    // 在锚点空间里按单位缩放算 —— 剧场、界面层刚创建时都缩在 0.001 等弹出动画，用世界坐标换算会算错
+                    var startKey = Deep(st.transform, "BtnStart");
+                    if (armory && startKey && startKey.parent && st.transform.parent == s.parent)
+                    {
+                        var stT = st.transform; var th = startKey.parent;
+                        var m = Matrix4x4.TRS(stT.localPosition, stT.localRotation, Vector3.one)
+                              * (th == stT ? Matrix4x4.identity : Matrix4x4.TRS(th.localPosition, th.localRotation, th.localScale))
+                              * Matrix4x4.TRS(startKey.localPosition, startKey.localRotation, Vector3.one);
+                        armory.transform.localPosition = m.MultiplyPoint3x4(new Vector3(0, -0.165f, -0.02f)) - s.localPosition;
+                    }
                 }
             }
             else AddBtn(s, Loc.T("开始游戏", "Start"), new Vector3(0, -0.1f, -0.02f), new Vector2(0.5f, 0.115f), UiKit.BtnStyle.Primary, start, 0.046f);
